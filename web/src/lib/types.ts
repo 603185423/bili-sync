@@ -326,6 +326,7 @@ export interface Config {
 	auth_token: string;
 	bind_address: string;
 	credential: Credential;
+	submission_credential_pool: Credential[];
 	filter_option: FilterOption;
 	danmaku_option: DanmakuOption;
 	skip_option: SkipOption;

@@ -327,10 +327,26 @@ async fn check_and_refresh_credential(
         }
         Some(new_credential) => {
             VersionedConfig::get()
-                .update_credential(new_credential, connection)
+                .update_credentials(Some(new_credential), Vec::new(), connection)
                 .await
-                .context("新 Credential 持久化失败")?;
-            info!("Credential 已刷新并保存");
+                .context("主账号新 Credential 持久化失败")?;
+            info!("主账号 Credential 已刷新并保存");
+        }
+    }
+    for credential in &config.submission_credential_pool {
+        match bili_client
+            .check_refresh(credential)
+            .await
+            .with_context(|| format!("检查刷新投稿账号 {} 的 Credential 失败", credential.dedeuserid))?
+        {
+            None => info!("投稿刷新账号 {} 的 Credential 无需刷新", credential.dedeuserid),
+            Some(new_credential) => {
+                VersionedConfig::get()
+                    .update_credentials(None, vec![(credential.dedeuserid.clone(), new_credential)], connection)
+                    .await
+                    .with_context(|| format!("投稿刷新账号 {} 的新 Credential 持久化失败", credential.dedeuserid))?;
+                info!("投稿刷新账号 {} 的 Credential 已刷新并保存", credential.dedeuserid);
+            }
         }
     }
     Ok(())
@@ -342,13 +358,6 @@ async fn download_video(
     config: &mut Arc<Config>,
 ) -> Result<()> {
     config.check().context("配置检查失败")?;
-    let mixin_key = bili_client
-        .wbi_img(&config.credential)
-        .await
-        .context("获取 wbi_img 失败")?
-        .into_mixin_key()
-        .context("解析 mixin key 失败")?;
-    bilibili::set_global_mixin_key(mixin_key);
     let template = TEMPLATE.snapshot();
     let bili_client = bili_client.snapshot()?;
     let video_sources = get_enabled_video_sources(connection)
@@ -359,7 +368,32 @@ async fn download_video(
     }
     for video_source in video_sources {
         let display_name = video_source.display_name();
-        if let Err(e) = process_video_source(video_source, &bili_client, connection, &template, config).await {
+        let refresh_credential = if video_source.uses_submission_credential_pool() {
+            let credential = bili_client
+                .next_submission_credential(&config.submission_credential_pool)
+                .context("投稿刷新账号池为空，请先在 WebUI 中添加账号")?;
+            info!("扫描{}使用投稿刷新账号池账号 {}", display_name, credential.dedeuserid);
+            credential
+        } else {
+            &config.credential
+        };
+        let mixin_key = bili_client
+            .wbi_img(refresh_credential)
+            .await
+            .with_context(|| format!("处理{}时获取 wbi_img 失败", display_name))?
+            .into_mixin_key()
+            .context("解析 mixin key 失败")?;
+        bilibili::set_global_mixin_key(mixin_key);
+        if let Err(e) = process_video_source(
+            video_source,
+            &bili_client,
+            connection,
+            &template,
+            config,
+            refresh_credential,
+        )
+        .await
+        {
             error_and_notify(
                 config,
                 &bili_client,

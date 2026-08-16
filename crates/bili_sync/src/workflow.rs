@@ -13,7 +13,7 @@ use sea_orm::entity::prelude::*;
 use tokio::fs;
 
 use crate::adapter::{VideoSource, VideoSourceEnum};
-use crate::bilibili::{BestStream, BiliClient, BiliError, Dimension, PageInfo, Video, VideoInfo};
+use crate::bilibili::{BestStream, BiliClient, BiliError, Credential, Dimension, PageInfo, Video, VideoInfo};
 use crate::config::{ARGS, Config, PathSafeTemplate};
 use crate::downloader::Downloader;
 use crate::error::ExecutionStatus;
@@ -42,15 +42,19 @@ pub async fn process_video_source(
     connection: &DatabaseConnection,
     template: &handlebars::Handlebars<'_>,
     config: &Config,
+    refresh_credential: &Credential,
 ) -> Result<()> {
     // 预创建视频源目录，提前检测目录是否可写
     video_source.create_dir_all().await?;
     // 从参数中获取视频列表的 Model 与视频流
     let (video_source, video_streams) = video_source
-        .refresh(bili_client, &config.credential, connection)
+        .refresh(bili_client, refresh_credential, connection)
         .await?;
     // 从视频流中获取新视频的简要信息，写入数据库
-    refresh_video_source(&video_source, video_streams, connection).await?;
+    let new_video_count = refresh_video_source(&video_source, video_streams, connection).await?;
+    if new_video_count == 0 && video_source.uses_submission_credential_pool() {
+        return Ok(());
+    }
     // 单独请求视频详情接口，获取视频的详情信息与所有的分页，写入数据库
     fetch_video_details(bili_client, &video_source, connection, config).await?;
     if ARGS.scan_only {
@@ -71,7 +75,7 @@ pub async fn refresh_video_source<'a>(
     video_source: &VideoSourceEnum,
     video_streams: Pin<Box<dyn Stream<Item = Result<VideoInfo>> + 'a + Send>>,
     connection: &DatabaseConnection,
-) -> Result<()> {
+) -> Result<usize> {
     video_source.log_refresh_video_start();
     let latest_row_at = video_source.get_latest_row_at().and_utc();
     let mut max_datetime = latest_row_at;
@@ -119,7 +123,14 @@ pub async fn refresh_video_source<'a>(
             .await?;
     }
     video_source.log_refresh_video_end(count);
-    Ok(())
+    if video_source.uses_submission_credential_pool() {
+        let total = video::Entity::find()
+            .filter(video_source.filter_expr())
+            .count(connection)
+            .await?;
+        video_source.log_video_total(total);
+    }
+    Ok(count)
 }
 
 /// 筛选出所有未获取到全部信息的视频，尝试补充其详细信息

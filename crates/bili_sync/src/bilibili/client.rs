@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -76,6 +77,7 @@ enum Limiter {
 pub struct BiliClient {
     pub client: Client,
     limiter: Limiter,
+    submission_credential_cursor: Arc<AtomicUsize>,
 }
 
 impl BiliClient {
@@ -98,7 +100,11 @@ impl BiliClient {
             })
             .expect("failed to create rate limiter"),
         );
-        Self { client, limiter }
+        Self {
+            client,
+            limiter,
+            submission_credential_cursor: Arc::new(AtomicUsize::new(0)),
+        }
     }
 
     /// 获取当前 BiliClient 的快照，快照中的限流器固定不变
@@ -110,6 +116,7 @@ impl BiliClient {
         Ok(Self {
             client: self.client.clone(),
             limiter: Limiter::Snapshot(inner.snapshot()),
+            submission_credential_cursor: self.submission_credential_cursor.clone(),
         })
     }
 
@@ -143,7 +150,49 @@ impl BiliClient {
         credential.wbi_img(&self.client).await
     }
 
+    /// 为投稿扫描选择凭据。账号池为空时返回 None，否则按调用顺序轮换账号池。
+    pub fn next_submission_credential<'a>(&self, pool: &'a [Credential]) -> Option<&'a Credential> {
+        if pool.is_empty() {
+            return None;
+        }
+        let index = self.submission_credential_cursor.fetch_add(1, Ordering::Relaxed) % pool.len();
+        Some(&pool[index])
+    }
+
     pub fn inner_client(&self) -> &reqwest::Client {
         &self.client.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    use super::{BiliClient, Client, Limiter};
+    use crate::bilibili::Credential;
+
+    #[test]
+    fn submission_credential_pool_rotates_without_primary_fallback() {
+        let client = BiliClient {
+            client: Client::new(),
+            limiter: Limiter::Snapshot(Arc::new(None)),
+            submission_credential_cursor: Arc::new(AtomicUsize::new(0)),
+        };
+        let pool = vec![
+            Credential {
+                dedeuserid: "pool-1".to_owned(),
+                ..Default::default()
+            },
+            Credential {
+                dedeuserid: "pool-2".to_owned(),
+                ..Default::default()
+            },
+        ];
+
+        assert!(client.next_submission_credential(&[]).is_none());
+        assert_eq!(client.next_submission_credential(&pool).unwrap().dedeuserid, "pool-1");
+        assert_eq!(client.next_submission_credential(&pool).unwrap().dedeuserid, "pool-2");
+        assert_eq!(client.next_submission_credential(&pool).unwrap().dedeuserid, "pool-1");
     }
 }

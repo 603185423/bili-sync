@@ -37,6 +37,16 @@
 	// QR 登录 Dialog 相关
 	let showQrLoginDialog = false;
 	let qrLoginComponent: QrLogin;
+	type QrLoginTarget = 'primary' | 'submission-pool';
+	let qrLoginTarget: QrLoginTarget = 'primary';
+
+	function openQrLogin(target: QrLoginTarget) {
+		qrLoginTarget = target;
+		showQrLoginDialog = true;
+		tick().then(() => {
+			qrLoginComponent!.init();
+		});
+	}
 
 	function openAddNotifierDialog() {
 		editingNotifier = null;
@@ -180,16 +190,36 @@
 	function handleQrLoginSuccess(credential: Credential) {
 		if (!formData) return;
 
-		// 自动填充凭证到 formData
-		formData.credential = credential;
-
-		toast.success('扫码登录成功，已填充凭据');
+		if (qrLoginTarget === 'primary') {
+			formData.credential = credential;
+			toast.success('主账号登录成功，已填充凭据');
+		} else {
+			const existingIndex = formData.submission_credential_pool.findIndex(
+				(item) => item.dedeuserid === credential.dedeuserid
+			);
+			if (existingIndex >= 0) {
+				const pool = [...formData.submission_credential_pool];
+				pool[existingIndex] = credential;
+				formData.submission_credential_pool = pool;
+				toast.success(`刷新账号 ${credential.dedeuserid} 的凭据已更新`);
+			} else {
+				formData.submission_credential_pool = [...formData.submission_credential_pool, credential];
+				toast.success(`刷新账号 ${credential.dedeuserid} 已添加`);
+			}
+		}
 
 		// 自动保存配置
 		saveConfig();
 
 		// 关闭弹窗
 		showQrLoginDialog = false;
+	}
+
+	function deleteSubmissionCredential(index: number) {
+		if (!formData) return;
+		formData.submission_credential_pool = formData.submission_credential_pool.filter(
+			(_, itemIndex) => itemIndex !== index
+		);
 	}
 
 	onMount(() => {
@@ -389,14 +419,7 @@
 							<Label class="text-base font-semibold">快速登录</Label>
 							<p class="text-muted-foreground text-sm">使用哔哩哔哩 APP 扫码登录，自动填充凭据</p>
 						</div>
-						<Button
-							onclick={() => {
-								showQrLoginDialog = true;
-								tick().then(() => {
-									qrLoginComponent!.init();
-								});
-							}}
-						>
+						<Button onclick={() => openQrLogin('primary')}>
 							<QrCodeIcon class="mr-2 h-4 w-4" />
 							扫码登录
 						</Button>
@@ -446,6 +469,50 @@
 								bind:value={formData.credential.ac_time_value}
 							/>
 						</div>
+					</div>
+
+					<Separator />
+
+					<div class="space-y-4">
+						<div class="flex items-center justify-between gap-4">
+							<div class="space-y-1">
+								<Label class="text-base font-semibold">投稿刷新账号池</Label>
+								<p class="text-muted-foreground text-sm">
+									WBI、UP
+									主资料和投稿列表扫描只使用池内账号；未发现新视频时不会使用主账号，发现新视频后才使用主账号获取详情并下载。每次扫描一个投稿源时按顺序轮换账号。
+								</p>
+							</div>
+							<Button variant="outline" onclick={() => openQrLogin('submission-pool')}>
+								<QrCodeIcon class="mr-2 h-4 w-4" />
+								扫码添加账号
+							</Button>
+						</div>
+
+						{#if formData.submission_credential_pool.length === 0}
+							<div class="rounded-lg border-2 border-dashed p-6 text-center">
+								<p class="text-muted-foreground text-sm">
+									暂无刷新账号，投稿扫描不可用，请先扫码添加账号
+								</p>
+							</div>
+						{:else}
+							<div class="space-y-3">
+								{#each formData.submission_credential_pool as credential, index (credential.dedeuserid)}
+									<div class="flex items-center justify-between rounded-lg border p-4">
+										<div class="flex items-center gap-3">
+											<Badge variant="secondary">刷新账号 {index + 1}</Badge>
+											<span class="text-sm">UID: {credential.dedeuserid}</span>
+										</div>
+										<Button
+											size="sm"
+											variant="destructive"
+											onclick={() => deleteSubmissionCredential(index)}
+										>
+											删除
+										</Button>
+									</div>
+								{/each}
+							</div>
+						{/if}
 					</div>
 				</Tabs.Content>
 
@@ -858,8 +925,14 @@
 			class="bg-background fixed top-[50%] left-[50%] z-50 grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 border p-6 shadow-lg duration-200 sm:rounded-lg"
 		>
 			<Dialog.Header>
-				<Dialog.Title>扫码登录</Dialog.Title>
-				<Dialog.Description>使用哔哩哔哩 APP 扫描二维码登录</Dialog.Description>
+				<Dialog.Title>
+					{qrLoginTarget === 'primary' ? '主账号扫码登录' : '添加投稿刷新账号'}
+				</Dialog.Title>
+				<Dialog.Description>
+					{qrLoginTarget === 'primary'
+						? '使用哔哩哔哩 APP 扫描二维码登录主账号'
+						: '使用哔哩哔哩 APP 扫描二维码，将该账号加入独立刷新账号池'}
+				</Dialog.Description>
 			</Dialog.Header>
 
 			<QrLogin bind:this={qrLoginComponent} onSuccess={handleQrLoginSuccess} />

@@ -93,14 +93,32 @@ impl VersionedConfig {
         self.rx.clone()
     }
 
-    pub async fn update_credential(
+    pub async fn update_credentials(
         &self,
-        new_credential: Credential,
+        new_primary_credential: Option<Credential>,
+        refreshed_submission_credentials: Vec<(String, Credential)>,
         connection: &DatabaseConnection,
     ) -> Result<Arc<Config>> {
         let _lock = self.update_lock.lock().await;
         let mut new_config = self.inner.load().as_ref().clone();
-        new_config.credential = new_credential;
+        let mut changed = false;
+        if let Some(credential) = new_primary_credential {
+            new_config.credential = credential;
+            changed = true;
+        }
+        for (old_dedeuserid, credential) in refreshed_submission_credentials {
+            if let Some(current) = new_config
+                .submission_credential_pool
+                .iter_mut()
+                .find(|current| current.dedeuserid == old_dedeuserid)
+            {
+                *current = credential;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(self.inner.load_full());
+        }
         new_config.version += 1;
         new_config.save_to_database(connection).await?;
         let new_config = Arc::new(new_config);

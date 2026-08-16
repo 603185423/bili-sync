@@ -394,7 +394,14 @@ pub async fn full_sync_video_source(
     let Some(video_source) = video_source else {
         return Err(InnerApiError::NotFound(id).into());
     };
-    let credential = &VersionedConfig::get().read().credential;
+    let config = VersionedConfig::get().snapshot();
+    let credential = if video_source.uses_submission_credential_pool() {
+        bili_client
+            .next_submission_credential(&config.submission_credential_pool)
+            .context("投稿刷新账号池为空，请先在 WebUI 中添加账号")?
+    } else {
+        &config.credential
+    };
     let filter_expr = video_source.filter_expr();
     let (_, video_streams) = video_source.refresh(&bili_client, credential, &db).await?;
     let all_videos = video_streams
@@ -517,7 +524,10 @@ pub async fn insert_submission(
     Extension(bili_client): Extension<Arc<BiliClient>>,
     ValidatedJson(request): ValidatedJson<InsertSubmissionRequest>,
 ) -> Result<ApiResponse<bool>, ApiError> {
-    let credential = &VersionedConfig::get().read().credential;
+    let config = VersionedConfig::get().snapshot();
+    let credential = bili_client
+        .next_submission_credential(&config.submission_credential_pool)
+        .context("投稿刷新账号池为空，请先在 WebUI 中添加账号")?;
     let submission = Submission::new(bili_client.as_ref(), request.upper_id.to_string(), credential);
     let upper = submission.get_info().await?;
     submission::Entity::insert(submission::ActiveModel {

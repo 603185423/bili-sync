@@ -33,6 +33,12 @@ pub enum VideoSourceEnum {
     WatchLater,
 }
 
+impl VideoSourceEnum {
+    pub fn uses_submission_credential_pool(&self) -> bool {
+        matches!(self, Self::Submission(_))
+    }
+}
+
 #[enum_dispatch(VideoSourceEnum)]
 pub trait VideoSource {
     /// 获取视频源的名称
@@ -85,6 +91,10 @@ pub trait VideoSource {
 
     fn log_refresh_video_end(&self, count: usize) {
         info!("扫描{}完成，获取到 {} 条新视频", self.display_name(), count);
+    }
+
+    fn log_video_total(&self, count: u64) {
+        info!("{}当前共 {} 条视频", self.display_name(), count);
     }
 
     fn log_fetch_video_start(&self) {

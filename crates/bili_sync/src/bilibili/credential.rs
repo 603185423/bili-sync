@@ -73,6 +73,14 @@ impl WbiImg {
 }
 
 impl Credential {
+    pub fn is_complete(&self) -> bool {
+        !self.sessdata.is_empty()
+            && !self.bili_jct.is_empty()
+            && !self.buvid3.is_empty()
+            && !self.dedeuserid.is_empty()
+            && !self.ac_time_value.is_empty()
+    }
+
     pub async fn wbi_img(&self, client: &Client) -> Result<WbiImg> {
         let mut res = client
             .request(Method::GET, "https://api.bilibili.com/x/web-interface/nav", Some(self))
