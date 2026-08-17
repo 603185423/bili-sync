@@ -58,9 +58,10 @@ impl VideoSource for watch_later::Model {
     ) -> Result<(
         VideoSourceEnum,
         Pin<Box<dyn Stream<Item = Result<VideoInfo>> + Send + 'a>>,
+        Option<crate::adapter::RemoteVideoTotal>,
     )> {
         let watch_later = WatchLater::new(bili_client, credential);
-        Ok((self.into(), Box::pin(watch_later.into_video_stream())))
+        Ok((self.into(), Box::pin(watch_later.into_video_stream()), None))
     }
 
     async fn delete_from_db(self, conn: &impl ConnectionTrait) -> Result<()> {

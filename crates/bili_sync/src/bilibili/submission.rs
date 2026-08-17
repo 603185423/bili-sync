@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use anyhow::{Context, Result, anyhow};
 use async_stream::try_stream;
 use bili_sync_entity::upper_vec::Upper;
@@ -73,6 +75,20 @@ impl<'a> Submission<'a> {
     }
 
     pub fn into_video_stream(self) -> impl Stream<Item = Result<VideoInfo>> + 'a {
+        self.video_stream(None)
+    }
+
+    pub fn into_video_stream_with_total(
+        self,
+        remote_video_total: Arc<OnceLock<u64>>,
+    ) -> impl Stream<Item = Result<VideoInfo>> + 'a {
+        self.video_stream(Some(remote_video_total))
+    }
+
+    fn video_stream(
+        self,
+        remote_video_total: Option<Arc<OnceLock<u64>>>,
+    ) -> impl Stream<Item = Result<VideoInfo>> + 'a {
         try_stream! {
             let mut page = 1;
             loop {
@@ -80,6 +96,13 @@ impl<'a> Submission<'a> {
                     .get_videos(page)
                     .await
                     .with_context(|| format!("failed to get videos of upper {} page {}", self.upper_id, page))?;
+                let count = videos["data"]["page"]["count"].as_i64();
+                if page == 1
+                    && let (Some(remote_video_total), Some(count)) = (&remote_video_total, count)
+                    && let Ok(count) = u64::try_from(count)
+                {
+                    let _ = remote_video_total.set(count);
+                }
                 let vlist = &mut videos["data"]["list"]["vlist"];
                 if vlist.as_array().is_none_or(|v| v.is_empty()) {
                     if page == 1 {
@@ -92,8 +115,7 @@ impl<'a> Submission<'a> {
                 for video_info in videos_info {
                     yield video_info;
                 }
-                let count = &videos["data"]["page"]["count"];
-                if let Some(v) = count.as_i64() {
+                if let Some(v) = count {
                     if v > (page * 30) as i64 {
                         page += 1;
                         continue;

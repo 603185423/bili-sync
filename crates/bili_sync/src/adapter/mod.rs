@@ -6,6 +6,7 @@ mod watch_later;
 use std::borrow::Cow;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -24,6 +25,8 @@ use bili_sync_entity::submission::Model as Submission;
 use bili_sync_entity::watch_later::Model as WatchLater;
 
 use crate::bilibili::{BiliClient, Credential, VideoInfo};
+
+pub type RemoteVideoTotal = Arc<OnceLock<u64>>;
 
 #[enum_dispatch]
 pub enum VideoSourceEnum {
@@ -121,6 +124,7 @@ pub trait VideoSource {
     ) -> Result<(
         VideoSourceEnum,
         Pin<Box<dyn Stream<Item = Result<VideoInfo>> + Send + 'a>>,
+        Option<RemoteVideoTotal>,
     )>;
 
     async fn create_dir_all(&self) -> Result<()> {

@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Result, ensure};
 use bili_sync_entity::rule::Rule;
@@ -10,7 +11,7 @@ use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::SimpleExpr;
 use sea_orm::{DatabaseConnection, Unchanged};
 
-use crate::adapter::{_ActiveModel, VideoSource, VideoSourceEnum};
+use crate::adapter::{_ActiveModel, RemoteVideoTotal, VideoSource, VideoSourceEnum};
 use crate::bilibili::{BiliClient, Credential, Dynamic, Submission, VideoInfo};
 
 impl VideoSource for submission::Model {
@@ -94,6 +95,7 @@ impl VideoSource for submission::Model {
     ) -> Result<(
         VideoSourceEnum,
         Pin<Box<dyn Stream<Item = Result<VideoInfo>> + Send + 'a>>,
+        Option<RemoteVideoTotal>,
     )> {
         let submission = Submission::new(bili_client, self.upper_id.to_string(), credential);
         let upper = submission.get_info().await?;
@@ -110,13 +112,21 @@ impl VideoSource for submission::Model {
         }
         .update(connection)
         .await?;
-        let video_stream = if self.use_dynamic_api {
+        let (video_stream, remote_video_total) = if self.use_dynamic_api {
             // 必须显式写出 dyn，否则 rust 会自动推导到 impl 从而认为 if else 返回类型不一致
-            Box::pin(Dynamic::from(submission).into_video_stream()) as Pin<Box<dyn Stream<Item = _> + Send + 'a>>
+            (
+                Box::pin(Dynamic::from(submission).into_video_stream()) as Pin<Box<dyn Stream<Item = _> + Send + 'a>>,
+                None,
+            )
         } else {
-            Box::pin(submission.into_video_stream())
+            let remote_video_total = Arc::new(OnceLock::new());
+            (
+                Box::pin(submission.into_video_stream_with_total(remote_video_total.clone()))
+                    as Pin<Box<dyn Stream<Item = _> + Send + 'a>>,
+                Some(remote_video_total),
+            )
         };
-        Ok((updated_model.into(), video_stream))
+        Ok((updated_model.into(), video_stream, remote_video_total))
     }
 
     async fn delete_from_db(self, conn: &impl ConnectionTrait) -> Result<()> {

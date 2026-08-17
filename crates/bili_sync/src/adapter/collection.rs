@@ -86,6 +86,7 @@ impl VideoSource for collection::Model {
     ) -> Result<(
         VideoSourceEnum,
         Pin<Box<dyn Stream<Item = Result<VideoInfo>> + Send + 'a>>,
+        Option<crate::adapter::RemoteVideoTotal>,
     )> {
         let collection = Collection::new(
             bili_client,
@@ -112,7 +113,7 @@ impl VideoSource for collection::Model {
         }
         .update(connection)
         .await?;
-        Ok((updated_model.into(), Box::pin(collection.into_video_stream())))
+        Ok((updated_model.into(), Box::pin(collection.into_video_stream()), None))
     }
 
     async fn delete_from_db(self, conn: &impl ConnectionTrait) -> Result<()> {

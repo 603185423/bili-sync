@@ -59,6 +59,7 @@ impl VideoSource for favorite::Model {
     ) -> Result<(
         VideoSourceEnum,
         Pin<Box<dyn Stream<Item = Result<VideoInfo>> + Send + 'a>>,
+        Option<crate::adapter::RemoteVideoTotal>,
     )> {
         let favorite = FavoriteList::new(bili_client, self.f_id.to_string(), credential);
         let favorite_info = favorite.get_info().await?;
@@ -75,7 +76,7 @@ impl VideoSource for favorite::Model {
         }
         .update(connection)
         .await?;
-        Ok((updated_model.into(), Box::pin(favorite.into_video_stream())))
+        Ok((updated_model.into(), Box::pin(favorite.into_video_stream()), None))
     }
 
     async fn delete_from_db(self, conn: &impl ConnectionTrait) -> Result<()> {

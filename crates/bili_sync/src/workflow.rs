@@ -47,11 +47,14 @@ pub async fn process_video_source(
     // 预创建视频源目录，提前检测目录是否可写
     video_source.create_dir_all().await?;
     // 从参数中获取视频列表的 Model 与视频流
-    let (video_source, video_streams) = video_source
+    let (video_source, video_streams, remote_video_total) = video_source
         .refresh(bili_client, refresh_credential, connection)
         .await?;
     // 从视频流中获取新视频的简要信息，写入数据库
     let new_video_count = refresh_video_source(&video_source, video_streams, connection).await?;
+    if let Some(total) = remote_video_total.and_then(|total| total.get().copied()) {
+        video_source.log_video_total(total);
+    }
     if new_video_count == 0 && video_source.uses_submission_credential_pool() {
         return Ok(());
     }
@@ -123,13 +126,6 @@ pub async fn refresh_video_source<'a>(
             .await?;
     }
     video_source.log_refresh_video_end(count);
-    if video_source.uses_submission_credential_pool() {
-        let total = video::Entity::find()
-            .filter(video_source.filter_expr())
-            .count(connection)
-            .await?;
-        video_source.log_video_total(total);
-    }
     Ok(count)
 }
 

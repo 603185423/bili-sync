@@ -403,7 +403,7 @@ pub async fn full_sync_video_source(
         &config.credential
     };
     let filter_expr = video_source.filter_expr();
-    let (_, video_streams) = video_source.refresh(&bili_client, credential, &db).await?;
+    let (_, video_streams, _) = video_source.refresh(&bili_client, credential, &db).await?;
     let all_videos = video_streams
         .try_collect::<Vec<_>>()
         .await
